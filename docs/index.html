@@ -292,30 +292,47 @@ function renderMap(){
 
 function sketch(){
   var L = function(k){return esc(t(k));};
+  var st = function(x,y,r){return '<circle cx="'+x+'" cy="'+y+'" r="'+(r||5)+'" fill="#fff" stroke="#002B5C" stroke-width="2.5"/>';};
+  var tx = function(x,y,s,o){o=o||{};return '<text x="'+x+'" y="'+y+'" font-size="'+(o.fs||11)+'" fill="'+(o.c||"#14213D")+'"'+(o.b===false?'':' font-weight="700"')+(o.a?' text-anchor="'+o.a+'"':'')+'>'+s+'</text>';};
   return '<svg class="sketch" viewBox="0 0 360 300" role="img" aria-label="'+L("sketch")+'">'+
-  '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EEF4FB"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>'+
+  '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DCE8F6"/><stop offset=".45" stop-color="#EEF4FB"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>'+
   '<rect width="360" height="300" rx="12" fill="url(#sky)"/>'+
-  '<path d="M0 230 L70 170 L120 120 L170 90 L215 55 L250 30 L290 50 L330 40 L360 60 L360 300 L0 300Z" fill="#fff" stroke="#D9E3F0" stroke-width="2"/>'+
-  '<path d="M0 270 Q180 255 360 275 L360 300 L0 300Z" fill="#E3EDF9"/>'+
-  // Gondelbahn
-  '<g stroke="#002B5C" stroke-width="2.5" fill="none"><path d="M40 262 L120 178"/><path d="M120 178 L180 130"/><path d="M180 130 L240 85"/></g>'+
-  '<g fill="#002B5C"><circle cx="40" cy="262" r="6"/><circle cx="120" cy="178" r="7"/><circle cx="180" cy="130" r="6"/><circle cx="240" cy="85" r="7"/></g>'+
-  // Rennpiste
-  '<path d="M262 42 C250 75 300 95 280 125 C262 150 300 165 290 190" stroke="#1F5FAD" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="1 0" opacity=".85"/>'+
-  '<path d="M262 42 C250 75 300 95 280 125 C262 150 300 165 290 190" stroke="#fff" stroke-width="2" fill="none" stroke-dasharray="6 6"/>'+
-  '<g><rect x="244" y="22" width="40" height="16" rx="4" fill="#1F5FAD"/><text x="264" y="34" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">'+L("start")+'</text></g>'+
-  '<g><rect x="246" y="194" width="100" height="18" rx="4" fill="#1F5FAD"/><text x="296" y="207" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">🏁 '+L("finish")+'</text></g>'+
-  '<text x="300" y="120" font-size="10" fill="#1F5FAD" font-weight="700">'+L("piste")+'</text>'+
-  // Labels
-  '<g font-size="11" fill="#14213D"><text x="48" y="282" font-weight="700">Meiringen</text>'+
-  '<text x="128" y="196" font-weight="700">Reuti</text><text x="128" y="209" fill="#5B6B82" font-size="9.5">'+L("gondola")+'</text>'+
-  '<text x="188" y="148" font-weight="700">Bidmi</text>'+
-  '<text x="170" y="74" font-weight="700" text-anchor="end">Mägisalp</text><text x="170" y="87" fill="#5B6B82" font-size="9.5" text-anchor="end">'+L("restaurant")+'</text></g>'+
-  '<path d="M174 80 L232 85" stroke="#5B6B82" stroke-width="1" stroke-dasharray="2 2"/>'+
-  '<g><rect x="20" y="140" width="116" height="22" rx="11" fill="#002B5C"/><text x="78" y="155" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">'+L("meet")+' 07:25</text></g>'+
-  '<path d="M104 162 L118 172" stroke="#002B5C" stroke-width="1.5"/>'+
+  /* Bergkette */
+  '<path d="M0 70 L30 48 L60 62 L95 40 L118 18 L140 34 L165 12 L190 36 L230 52 L262 40 L300 22 L330 34 L360 28 L360 300 L0 300Z" fill="#fff" stroke="#C7D9F0" stroke-width="2" stroke-linejoin="round"/>'+
+  '<path d="M0 262 Q180 246 360 266 L360 300 L0 300Z" fill="#E3EDF9"/>'+
+  /* Gipfel */
+  tx(30,40,"Hochstollen",{fs:8.5,c:"#5B6B82",a:"middle",b:false})+
+  tx(140,10,"Glogghüs",{fs:8.5,c:"#5B6B82",a:"middle",b:false})+
+  /* Bahn links: Twing - Lischen - Kaeserstatt (Orientierung) */
+  '<path d="M44 222 L50 176 L56 130" stroke="#8EB4E3" stroke-width="2" fill="none"/>'+
+  '<g fill="#8EB4E3"><circle cx="44" cy="222" r="3.5"/><circle cx="50" cy="176" r="3.5"/><circle cx="56" cy="130" r="3.5"/></g>'+
+  tx(52,236,"Twing",{fs:9,c:"#5B6B82",a:"middle"})+tx(58,180,"Lischen",{fs:9,c:"#5B6B82",b:false})+tx(63,134,"Käserstatt",{fs:9,c:"#5B6B82",b:false})+
+  /* Skilift M (gestrichelt) */
+  '<path d="M200 98 L282 50" stroke="#002B5C" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>'+
+  tx(244,64,"M",{fs:9,c:"#002B5C",a:"end"})+
+  /* Rennpiste Nr. 16 (gelb) */
+  '<path d="M290 58 C270 72 250 76 236 88 C226 96 216 100 210 108" stroke="#FFD52E" stroke-width="16" fill="none" stroke-linecap="round" opacity=".55"/>'+
+  '<path d="M290 58 C270 72 250 76 236 88 C226 96 216 100 210 108" stroke="#F2B800" stroke-width="7" fill="none" stroke-linecap="round"/>'+
+  '<path d="M290 58 C270 72 250 76 236 88 C226 96 216 100 210 108" stroke="#E8590C" stroke-width="2" fill="none" stroke-dasharray="5 4"/>'+
+  '<g><circle cx="262" cy="80" r="8" fill="#E8590C"/>'+tx(262,84,"16",{fs:9,c:"#fff",a:"middle"})+'</g>'+
+  '<g><rect x="276" y="64" width="40" height="16" rx="4" fill="#1F5FAD"/>'+tx(296,76,L("start"),{fs:10,c:"#fff",a:"middle"})+'</g>'+
+  '<path d="M292 64 L290 58" stroke="#1F5FAD" stroke-width="1.5"/>'+
+  '<g><rect x="196" y="116" width="94" height="18" rx="4" fill="#1F5FAD"/>'+tx(243,129,"🏁 "+L("finish"),{fs:10,c:"#fff",a:"middle"})+'</g>'+
+  tx(350,100,L("piste"),{fs:10,c:"#B8860B",a:"end"})+tx(350,112,"Nr. 16 Skirennzentrum",{fs:8.5,c:"#5B6B82",b:false,a:"end"})+
+  /* Hauptlinie: Meiringen - Reuti - Bidmi - Maegisalp - Alpen tower */
+  '<g stroke="#002B5C" stroke-width="2.5" fill="none" stroke-linecap="round"><path d="M150 250 L178 186"/><path d="M178 186 L128 140"/><path d="M128 140 L146 98"/><path d="M146 98 L330 34"/></g>'+
+  st(150,250,5)+st(178,186,6)+st(128,140,5)+st(146,98,6)+st(330,34,5)+
+  tx(160,262,"Meiringen")+tx(160,273,"Alpbach",{fs:9,c:"#5B6B82",b:false})+
+  tx(188,190,"Reuti")+tx(188,202,L("gondola"),{fs:9,c:"#5B6B82",b:false})+
+  tx(118,144,"Bidmi",{a:"end"})+
+  tx(138,96,"Mägisalp",{a:"end"})+tx(138,107,L("restaurant"),{fs:9,c:"#5B6B82",a:"end",b:false})+
+  tx(326,20,"Alpen tower",{fs:9.5,a:"end"})+tx(326,30,"Planplatten 2250 m",{fs:8,c:"#5B6B82",a:"end",b:false})+
+  '<g transform="rotate(-19 172 84)">'+tx(172,84,"17 Nordpol",{fs:8,c:"#5B6B82",b:false})+'</g>'+
+  /* Treffpunkt */
+  '<g><rect x="186" y="208" width="156" height="22" rx="11" fill="#002B5C"/>'+tx(264,223,"📍 "+L("meet")+" 07:25",{fs:10,c:"#fff",a:"middle"})+'</g>'+
   '</svg>';
 }
+
 
 function renderContacts(){
   var h="";
