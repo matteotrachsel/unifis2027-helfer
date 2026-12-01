@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Erzeugt docs/index.html (Helferinfo UNIFIS 2027 Hasliberg) aus der Excel-Datei.
+
+Aufruf:
+    python build.py                 # mit Telefonnummern
+    python build.py --no-phones     # ohne Telefonnummern
+    python build.py --xlsx andere.xlsx
+"""
+import argparse
+import datetime as dt
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+try:
+    import openpyxl
+except ImportError:  # pragma: no cover
+    sys.exit("Bitte zuerst installieren: pip install openpyxl")
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_XLSX = ROOT / "Organisation UNIFIS2027.xlsx"
+OUT = ROOT / "docs" / "index.html"
+
+# Unterschiedliche Schreibweisen derselben Person (normalisierter Schluessel -> normalisierter Schluessel)
+ALIASES = {
+    "nicola niemeyer": "nicky niemeyer",
+    "nick niemeyer": "nicky niemeyer",
+}
+# Eintraege der Helferliste, die keine Personen sind
+EXCLUDE = {"start zeitmessung hasliberg", "ziel zeitmessung hasliberg", "fotograph"}
+
+OK_TEAM = [
+    ("Alpin / Gesamtleitung", ["Michael Toneatti", "Matteo Trachsel"]),
+    ("Helfer", ["Simone Grünig"]),
+    ("Kommunikation / WhatsApp", ["Angela Aeschlimann"]),
+    ("Material", ["Lukas Dellenbach", "Michael Toneatti"]),
+    ("Finanzen", ["Lorenz Zuber"]),
+    ("Sponsoring", ["Dominik Zurbuchen", "Manuela Zürcher"]),
+    ("Events / Hotels", ["Laura Schmid"]),
+]
+
+INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\ufeff]")
+
+
+def clean(v):
+    """Trimmt Strings, entfernt unsichtbare Steuerzeichen."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        v = INVISIBLE.sub("", v).replace("\xa0", " ")
+        return re.sub(r"\s+", " ", v).strip()
+    return v
+
+
+def sclean(v):
+    return "" if v is None else clean(str(v))
+
+
+def fmt_time(v):
+    if v is None or v == "":
+        return ""
+    if isinstance(v, dt.datetime):
+        return v.strftime("%H:%M")
+    if isinstance(v, dt.time):
+        return v.strftime("%H:%M")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        frac = float(v) % 1
+        mins = int(round(frac * 24 * 60)) % (24 * 60)
+        return f"{mins // 60:02d}:{mins % 60:02d}"
+    return clean(str(v))
+
+
+def display_name(name):
+    """Entfernt Zusaetze in Klammern, z. B. «(Samstag)»."""
+    return re.sub(r"\s*\([^)]*\)", "", clean(name)).strip()
+
+
+def key(name):
+    n = display_name(name)
+    n = unicodedata.normalize("NFKD", n)
+    n = "".join(c for c in n if not unicodedata.combining(c)).lower()
+    n = re.sub(r"\s+", " ", n).strip()
+    return ALIASES.get(n, n)
+
+
+def is_x(v):
+    return isinstance(v, str) and clean(v).lower().startswith("x")
+
+
+def read_helferliste(wb):
+    ws = wb["Helferliste"]
+    people = {}
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        name = clean(row[0])
+        if not name:
+            continue
+        if name.lower() == "total":
+            break
+        k = key(name)
+        if k in EXCLUDE:
+            continue
+        people[k] = {
+            "name": display_name(name),
+            "sektion": clean(row[1]),
+            "sa": is_x(row[3]),
+            "so": is_x(row[4]),
+            "accFr": clean(row[6]),
+            "accSa": clean(row[8]),
+            "phone": clean(row[9]) if len(row) > 9 else "",
+        }
+    return people
+
+
+def read_plan(wb, sheet):
+    ws = wb[sheet]
+    eve = clean(ws["E1"].value) or "Vorabend"
+    rows = []
+    for row in ws.iter_rows(min_row=2, max_col=24, values_only=True):
+        row = list(row) + [None] * (24 - len(row))
+        name = clean(row[1])
+        if not name:
+            continue
+        if name.lower() == "legende":
+            break
+        phases = []
+        for t, p, z in ((4, 5, 6), (8, 9, 10), (12, 13, 14), (16, 17, 18), (20, 21, 22)):
+            phases.append({"task": sclean(row[t]),
+                           "place": sclean(row[p]),
+                           "time": fmt_time(row[z])})
+        rows.append({
+            "key": key(name),
+            "rawName": name,
+            "funk": is_x(row[2]),
+            "sektion": clean(row[3]) if isinstance(row[3], str) else "",
+            "phases": phases,
+        })
+    return eve, rows
+
+
+def tel(phone):
+    p = re.sub(r"[^\d+]", "", phone or "")
+    return p
+
+
+def build(xlsx, no_phones):
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
+    helfer = read_helferliste(wb)
+    days = {}
+    warnings = []
+    for d, sheet in (("sa", "Helferplan Samstag"), ("so", "Helferplan Sonntag")):
+        eve, rows = read_plan(wb, sheet)
+        for r in rows:
+            if r["key"] not in helfer:
+                warnings.append(f"WARNUNG [{sheet}]: «{r['rawName']}» nicht in der Helferliste gefunden")
+        days[d] = {"eve": eve, "rows": rows}
+
+    # Personenverzeichnis
+    people = {}
+    for k, h in helfer.items():
+        people[k] = dict(h)
+    for d in ("sa", "so"):
+        for r in days[d]["rows"]:
+            p = people.setdefault(r["key"], {"name": display_name(r["rawName"]), "sektion": "", "sa": False,
+                                             "so": False, "accFr": "", "accSa": "", "phone": ""})
+            p[d] = True
+            if not p["sektion"] and r["sektion"]:
+                p["sektion"] = r["sektion"]
+    for p in people.values():
+        p["tel"] = tel(p["phone"])
+        if no_phones:
+            p["phone"] = p["tel"] = ""
+
+    ok = []
+    for role, names in OK_TEAM:
+        members = []
+        for n in names:
+            p = people.get(key(n))
+            members.append({"name": n, "phone": p["phone"] if p else "", "tel": p["tel"] if p else ""})
+        ok.append({"role": role, "members": members})
+
+    for d in days.values():
+        for r in d["rows"]:
+            r.pop("rawName", None)
+
+    data = {"people": people, "days": days, "ok": ok,
+            "built": dt.date.today().strftime("%d.%m.%Y"), "phones": not no_phones}
+    js = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    js = js.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    html = TEMPLATE.replace("/*__DATA__*/null", js)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(html, encoding="utf-8")
+    for w in warnings:
+        print(w, file=sys.stderr)
+    n_sa, n_so = len(days["sa"]["rows"]), len(days["so"]["rows"])
+    print(f"OK: {OUT.relative_to(ROOT)} geschrieben – {len(people)} Personen, Samstag {n_sa}, Sonntag {n_so}"
+          + (" (ohne Telefonnummern)" if no_phones else ""))
+
+
+TEMPLATE = r"""<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#002B5C">
+<title>UNIFIS 2027 · Helferinfo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23002B5C'/%3E%3Ctext x='32' y='41' font-family='Arial' font-weight='700' font-size='22' fill='white' text-anchor='middle'%3ESAS%3C/text%3E%3C/svg%3E">
+<style>
+:root{--navy:#002B5C;--blue:#1F5FAD;--light:#8EB4E3;--bg:#EEF4FB;--text:#14213D;--muted:#5B6B82;--line:#D9E3F0;--card:#fff;--r:14px}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+a{color:var(--blue)}
+header{background:var(--navy);color:#fff;padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 12px calc(16px + env(safe-area-inset-left))}
+.hwrap{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.logo{background:#fff;color:var(--navy);font-weight:800;letter-spacing:.5px;border-radius:8px;padding:6px 8px;font-size:15px;line-height:1;flex:none}
+.htxt{flex:1;min-width:0}
+.htxt b{display:block;font-size:17px;line-height:1.2}
+.htxt span{display:block;font-size:12px;opacity:.82;line-height:1.3}
+.lang{display:flex;gap:2px;flex:none}
+.lang button{background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;font:600 12px/1 inherit;min-width:34px;min-height:34px;border-radius:8px;cursor:pointer}
+.lang button[aria-pressed=true]{background:#fff;color:var(--navy)}
+nav{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 2px 8px rgba(0,43,92,.06)}
+nav .nwrap{max-width:760px;margin:0 auto;display:flex;overflow-x:auto;scrollbar-width:none;padding:0 calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left))}
+nav .nwrap::-webkit-scrollbar{display:none}
+nav button{flex:1 0 auto;min-height:48px;padding:0 9px;border:0;background:none;color:var(--muted);font:600 13.5px/1 inherit;border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--navy);border-bottom-color:var(--navy)}
+main{max-width:760px;margin:0 auto;padding:16px calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left))}
+section[hidden]{display:none}
+h2{font-size:20px;margin:4px 0 12px;color:var(--navy)}
+h3{font-size:16px;margin:20px 0 8px;color:var(--navy)}
+.card{background:var(--card);border-radius:var(--r);border:1px solid var(--line);padding:14px 16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,43,92,.04)}
+label.lbl{display:block;font-weight:600;font-size:14px;margin-bottom:6px;color:var(--muted)}
+select,input[type=search]{width:100%;min-height:48px;font:16px inherit;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:0 12px;background:#fff}
+select:focus,input:focus,button:focus-visible{outline:3px solid var(--light);outline-offset:1px}
+.seg{display:flex;background:#fff;border:1px solid var(--line);border-radius:12px;padding:4px;gap:4px;margin:12px 0}
+.seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:none;font:600 15px inherit;color:var(--muted);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.pills{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin:0 -2px 12px;scrollbar-width:none}
+.pills::-webkit-scrollbar{display:none}
+.pills button{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);background:#fff;border-radius:22px;font:600 14px inherit;color:var(--text);cursor:pointer}
+.pills button[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}
+.who{font-size:20px;font-weight:700;color:var(--navy);margin:0}
+.sub{color:var(--muted);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{display:inline-flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:4px 10px;font-size:14px;color:var(--text)}
+.chip.info{background:#E3EDF9;border-color:#C7D9F0;color:var(--navy);font-weight:600}
+button.chip{cursor:pointer;min-height:36px;font:14px inherit}
+.chip.me{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
+.tl{position:relative;margin:8px 0 0;padding:0;list-style:none}
+.tl:before{content:"";position:absolute;left:11px;top:8px;bottom:8px;width:3px;background:var(--light);border-radius:2px}
+.tl li{position:relative;padding:0 0 16px 36px}
+.tl li:last-child{padding-bottom:0}
+.tl li:before{content:"";position:absolute;left:4px;top:6px;width:11px;height:11px;border-radius:50%;background:#fff;border:3px solid var(--blue)}
+.tl li.empty:before{border-color:var(--line)}
+.tl .ph{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tl .task{font-weight:600;margin-top:2px}
+.tl li.empty .task{color:var(--muted);font-weight:400}
+.badge{display:inline-block;background:var(--blue);color:#fff;border-radius:8px;padding:2px 8px;font-size:13px;font-weight:700;letter-spacing:.2px;text-transform:none;white-space:nowrap}
+.badge.txt{background:#E3EDF9;color:var(--navy)}
+.place{font-size:14px;color:var(--muted);margin-top:2px}
+.note{background:#FFF8E5;border:1px solid #F1DFA6;color:#5C4500;border-radius:var(--r);padding:12px 14px}
+.empty-state{color:var(--muted);text-align:center;padding:24px 8px}
+.grp .gh{display:flex;gap:10px;align-items:flex-start}
+.grp .gt{flex:1;font-weight:600}
+.grp.mine{border-color:var(--blue);box-shadow:0 0 0 2px rgba(31,95,173,.18)}
+.count{color:var(--muted);font-size:13px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 16px;border-radius:12px;background:var(--blue);color:#fff;text-decoration:none;font-weight:600;border:0;margin:8px 0}
+.btn.sec{background:#fff;color:var(--blue);border:1px solid var(--line)}
+.btn.sm{display:inline-flex;min-height:44px;margin:0;padding:0 12px;font-size:14px;flex:none}
+.maplinks a{display:flex;align-items:center;justify-content:space-between;min-height:48px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--text);font-weight:600}
+.maplinks a:last-child{border-bottom:0}
+.maplinks a span{color:var(--blue);font-weight:400;font-size:14px}
+svg.sketch{width:100%;height:auto;display:block}
+.disc{font-size:13px;color:var(--muted);margin-top:8px}
+.row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);min-height:56px}
+.row:last-child{border-bottom:0}
+.row .rn{flex:1;min-width:0}
+.row .rn b{display:block;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;margin-right:4px;background:var(--bg);color:var(--navy);border:1px solid var(--line)}
+.role{font-size:13px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.4px;margin-top:10px}
+.role:first-child{margin-top:0}
+footer{max-width:760px;margin:8px auto 24px;padding:0 16px;color:var(--muted);font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<header><div class="hwrap">
+  <div class="logo" aria-hidden="true">SAS</div>
+  <div class="htxt"><b>UNIFIS 2027 · Hasliberg</b><span data-i="subtitle"></span></div>
+  <div class="lang" role="group" aria-label="Sprache / Language / Langue">
+    <button data-lang="de">DE</button><button data-lang="en">EN</button><button data-lang="fr">FR</button>
+  </div>
+</div></header>
+<nav><div class="nwrap" role="tablist">
+  <button role="tab" data-tab="me" data-i="tabMe"></button>
+  <button role="tab" data-tab="sa" data-i="tabSa"></button>
+  <button role="tab" data-tab="so" data-i="tabSo"></button>
+  <button role="tab" data-tab="map" data-i="tabMap"></button>
+  <button role="tab" data-tab="contacts" data-i="tabContacts"></button>
+</div></nav>
+<main>
+  <section id="tab-me">
+    <div class="card">
+      <label class="lbl" for="who" data-i="whoAreYou"></label>
+      <select id="who"></select>
+    </div>
+    <div class="seg" role="group" id="meDay">
+      <button data-day="sa" data-i="saturday"></button><button data-day="so" data-i="sunday"></button>
+    </div>
+    <div id="meOut"></div>
+  </section>
+  <section id="tab-sa" hidden></section>
+  <section id="tab-so" hidden></section>
+  <section id="tab-map" hidden></section>
+  <section id="tab-contacts" hidden>
+    <h2 data-i="okTeam"></h2>
+    <div class="card" id="okList"></div>
+    <h2 data-i="allHelpers"></h2>
+    <input type="search" id="search" autocomplete="off">
+    <div class="card" id="helperList" style="margin-top:12px"></div>
+  </section>
+</main>
+<footer id="foot"></footer>
+<script>
+"use strict";
+var DATA = /*__DATA__*/null;
+var I18N = {
+ de:{subtitle:"Helferinfo – Schweizerischer Akademischer Skiclub",tabMe:"Mein Einsatz",tabSa:"Samstag",tabSo:"Sonntag",tabMap:"Pistenplan",tabContacts:"Kontakte",
+  whoAreYou:"Wer bist du?",choose:"– Name auswählen –",saturday:"Samstag",sunday:"Sonntag",radio:"📻 Funkgerät",bed:"🛏 Unterkunft",
+  eve:"Vorabend",p1:"Vor dem Rennen",p2:"1. Lauf",p3:"2. Lauf",p4:"Nach dem Rennen",noTask:"keine Aufgabe",
+  team:"Mit dir im Team",alone:"Niemand sonst mit derselben Aufgabe.",notAssigned:"Du bist an diesem Tag nicht eingeteilt. Bitte beim OK melden (Helfer: Simone Grünig).",
+  pickFirst:"Wähle oben deinen Namen, um deinen persönlichen Einsatzplan zu sehen.",overview:"Gesamtübersicht",persons:"Personen",person:"Person",nobody:"In dieser Phase sind keine Aufgaben eingetragen.",
+  officialMaps:"Offizielle Pläne",mapsHint:"Der offizielle Pistenplan ist urheberrechtlich geschützt und deshalb nur verlinkt.",
+  siteMH:"Meiringen-Hasliberg (Bergbahnen)",siteWM:"Haslital Winterkarten / Pistenplan",sketch:"Schematische Skizze",
+  sketchDisc:"Nicht massstabsgetreu – genaue Lage siehe Helferbriefing.",gmaps:"In Google Maps öffnen",fisLinks:"FIS",fisEvent:"FIS Event-Details",fisProg:"FIS Programm (PDF)",
+  okTeam:"OK-Team",allHelpers:"Alle Helfer",search:"Suchen (Name, Sektion)…",call:"📞 Anrufen",noResults:"Keine Treffer.",
+  footer:"Stand: {d} · Änderungen vorbehalten – massgebend ist das Briefing vor Ort.",open:"öffnen",
+  gondola:"Gondelbahn",meet:"Treffpunkt",restaurant:"Bergrestaurant",piste:"Rennpiste",start:"Start",finish:"Zielgelände",Freitag:"Freitag",Samstag:"Samstag"},
+ en:{subtitle:"Volunteer info – Swiss Academic Ski Club",tabMe:"My shifts",tabSa:"Saturday",tabSo:"Sunday",tabMap:"Piste map",tabContacts:"Contacts",
+  whoAreYou:"Who are you?",choose:"– Select your name –",saturday:"Saturday",sunday:"Sunday",radio:"📻 Radio",bed:"🛏 Accommodation",
+  eve:"Evening before",p1:"Before the race",p2:"1st run",p3:"2nd run",p4:"After the race",noTask:"no task",
+  team:"Your team",alone:"Nobody else has the same task.",notAssigned:"You are not scheduled on this day. Please contact the OC (volunteers: Simone Grünig).",
+  pickFirst:"Select your name above to see your personal schedule.",overview:"Overview",persons:"people",person:"person",nobody:"No tasks in this phase.",
+  officialMaps:"Official maps",mapsHint:"The official piste map is copyrighted and therefore only linked.",
+  siteMH:"Meiringen-Hasliberg (lifts)",siteWM:"Haslital winter maps / piste map",sketch:"Schematic sketch",
+  sketchDisc:"Not to scale – see the volunteer briefing for exact locations.",gmaps:"Open in Google Maps",fisLinks:"FIS",fisEvent:"FIS event details",fisProg:"FIS programme (PDF)",
+  okTeam:"Organising committee",allHelpers:"All volunteers",search:"Search (name, section)…",call:"📞 Call",noResults:"No results.",
+  footer:"Updated: {d} · Subject to change – the on-site briefing is authoritative.",open:"open",
+  gondola:"Gondola",meet:"Meeting point",restaurant:"Mountain restaurant",piste:"Race piste",start:"Start",finish:"Finish area",Freitag:"Friday",Samstag:"Saturday"},
+ fr:{subtitle:"Infos bénévoles – Ski-Club Académique Suisse",tabMe:"Mon engagement",tabSa:"Samedi",tabSo:"Dimanche",tabMap:"Plan des pistes",tabContacts:"Contacts",
+  whoAreYou:"Qui es-tu ?",choose:"– Choisir ton nom –",saturday:"Samedi",sunday:"Dimanche",radio:"📻 Radio",bed:"🛏 Logement",
+  eve:"Veille",p1:"Avant la course",p2:"1re manche",p3:"2e manche",p4:"Après la course",noTask:"aucune tâche",
+  team:"Dans ton équipe",alone:"Personne d'autre n'a la même tâche.",notAssigned:"Tu n'es pas planifié·e ce jour-là. Merci de contacter le CO (bénévoles : Simone Grünig).",
+  pickFirst:"Choisis ton nom ci-dessus pour voir ton planning personnel.",overview:"Vue d'ensemble",persons:"personnes",person:"personne",nobody:"Aucune tâche dans cette phase.",
+  officialMaps:"Plans officiels",mapsHint:"Le plan officiel des pistes est protégé par le droit d'auteur, il est donc seulement lié.",
+  siteMH:"Meiringen-Hasliberg (remontées)",siteWM:"Haslital cartes d'hiver / plan des pistes",sketch:"Croquis schématique",
+  sketchDisc:"Pas à l'échelle – emplacement exact : voir le briefing des bénévoles.",gmaps:"Ouvrir dans Google Maps",fisLinks:"FIS",fisEvent:"Détails de l'événement FIS",fisProg:"Programme FIS (PDF)",
+  okTeam:"Comité d'organisation",allHelpers:"Tous les bénévoles",search:"Rechercher (nom, section)…",call:"📞 Appeler",noResults:"Aucun résultat.",
+  footer:"État : {d} · Sous réserve de modifications – le briefing sur place fait foi.",open:"ouvrir",
+  gondola:"Télécabine",meet:"Point de rencontre",restaurant:"Restaurant d'altitude",piste:"Piste de course",start:"Départ",finish:"Aire d'arrivée",Freitag:"Vendredi",Samstag:"Samedi"}
+};
+var PLACES = [
+  {m:/reuti/i,q:"Reuti Gondelbahn Hasliberg",n:"Reuti Gondelbahn"},
+  {m:/m(ä|a)gisalp/i,q:"Mägisalp Bergrestaurant Hasliberg",n:"Mägisalp Bergrestaurant"},
+  {m:/panorama/i,q:"Hotel Panorama Hasliberg",n:"Hotel Panorama Hasliberg"},
+  {m:/twing/i,q:"Hotel Twing Hasliberg",n:"Hotel Twing Hasliberg"}
+];
+var PH = ["eve","p1","p2","p3","p4"];
+
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v);}catch(e){return null;}}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function norm(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");}
+var lang = store("lang") || ((navigator.language||"de").slice(0,2));
+if(!I18N[lang]) lang="de";
+function t(k){return (I18N[lang]&&I18N[lang][k])||I18N.de[k]||k;}
+function mapsUrl(q){return "https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(q);}
+function placeHtml(p){
+  if(!p) return "";
+  for(var i=0;i<PLACES.length;i++){ if(PLACES[i].m.test(p)) return '<a href="'+mapsUrl(PLACES[i].q)+'" target="_blank" rel="noopener">'+esc(p)+'</a>'; }
+  return esc(p);
+}
+function timeBadge(z){ if(!z) return ""; return '<span class="badge'+(/^\d\d:\d\d$/.test(z)?"":" txt")+'">'+esc(z)+'</span>'; }
+function mins(z){ var m=/^(\d\d):(\d\d)$/.exec(z||""); return m?(+m[1]*60+ +m[2]):(z?2000:3000); }
+function phLabel(day,i){ return i===0 ? t("eve")+" ("+t(DATA.days[day].eve)+")" : t(PH[i]); }
+function taskKey(s){ return norm(s).replace(/\s+/g," ").trim(); }
+
+var state = {tab: store("tab")||"me", me: store("me")||"", meDay: (new Date().getDay()===0?"so":"sa"), phase:{sa:1,so:1}};
+if(!DATA.people[state.me]) state.me="";
+
+function sortedPeople(){ return Object.keys(DATA.people).sort(function(a,b){return DATA.people[a].name.localeCompare(DATA.people[b].name,"de");}); }
+function rowOf(day,k){ var r=DATA.days[day].rows; for(var i=0;i<r.length;i++) if(r[i].key===k) return r[i]; return null; }
+
+function applyStatic(){
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i]").forEach(function(el){ el.textContent = t(el.getAttribute("data-i")); });
+  document.querySelectorAll(".lang button").forEach(function(b){ b.setAttribute("aria-pressed", b.dataset.lang===lang); });
+  document.getElementById("search").placeholder = t("search");
+  document.getElementById("foot").textContent = t("footer").replace("{d}", DATA.built);
+  var sel = document.getElementById("who");
+  var h = '<option value="">'+esc(t("choose"))+'</option>';
+  sortedPeople().forEach(function(k){ h += '<option value="'+esc(k)+'"'+(k===state.me?" selected":"")+'>'+esc(DATA.people[k].name)+'</option>'; });
+  sel.innerHTML = h;
+}
+
+function renderTabs(){
+  document.querySelectorAll("nav button").forEach(function(b){ b.setAttribute("aria-selected", b.dataset.tab===state.tab); });
+  ["me","sa","so","map","contacts"].forEach(function(id){ document.getElementById("tab-"+id).hidden = id!==state.tab; });
+}
+
+function renderMe(){
+  document.querySelectorAll("#meDay button").forEach(function(b){ b.setAttribute("aria-pressed", b.dataset.day===state.meDay); });
+  var out = document.getElementById("meOut");
+  if(!state.me){ out.innerHTML = '<div class="card empty-state">'+esc(t("pickFirst"))+'</div>'; return; }
+  var p = DATA.people[state.me], day = state.meDay, r = rowOf(day, state.me);
+  var acc = day==="sa" ? p.accFr : p.accSa;
+  var h = '<div class="card"><p class="who">'+esc(p.name)+'</p>';
+  var sek = (r && r.sektion) || p.sektion;
+  if(sek) h += '<div class="sub">'+esc(sek)+'</div>';
+  var chips = "";
+  if(r && r.funk) chips += '<span class="chip info">'+esc(t("radio"))+'</span>';
+  if(acc && !/^kein zimmer$/i.test(acc)) chips += '<span class="chip info">'+esc(t("bed"))+': '+esc(acc)+'</span>';
+  if(chips) h += '<div class="chips">'+chips+'</div>';
+  h += '</div>';
+  if(!r){ out.innerHTML = h + '<div class="note">'+esc(t("notAssigned"))+'</div>'; return; }
+  h += '<div class="card"><ol class="tl">';
+  r.phases.forEach(function(ph,i){
+    var has = ph.task||ph.place||ph.time;
+    h += '<li class="'+(has?"":"empty")+'"><div class="ph">'+esc(phLabel(day,i))+' '+timeBadge(ph.time)+'</div>'+
+      '<div class="task">'+(ph.task?esc(ph.task):esc(t("noTask")))+'</div>'+
+      (ph.place?'<div class="place">📍 '+placeHtml(ph.place)+'</div>':'')+'</li>';
+  });
+  h += '</ol></div>';
+  h += '<h3>'+esc(t("team"))+'</h3><div class="card">';
+  var any=false;
+  r.phases.forEach(function(ph,i){
+    if(!ph.task) return;
+    var k = taskKey(ph.task), mates=[];
+    DATA.days[day].rows.forEach(function(o){ if(o.key!==r.key && taskKey(o.phases[i].task)===k) mates.push(o.key); });
+    h += '<div class="role">'+esc(phLabel(day,i))+'</div><div class="sub">'+esc(ph.task)+'</div>';
+    if(mates.length){ any=true; h += '<div class="chips">'+mates.map(nameChip).join("")+'</div>'; }
+    else h += '<div class="sub" style="font-style:italic">'+esc(t("alone"))+'</div>';
+  });
+  h += '</div>';
+  out.innerHTML = h;
+}
+
+function nameChip(k){
+  var p = DATA.people[k]; if(!p) return "";
+  return '<button class="chip'+(k===state.me?" me":"")+'" data-person="'+esc(k)+'">'+esc(p.name)+'</button>';
+}
+
+function renderDay(day){
+  var el = document.getElementById("tab-"+day), ph = state.phase[day];
+  var h = '<h2>'+esc(t(day==="sa"?"saturday":"sunday"))+' · '+esc(t("overview"))+'</h2><div class="pills" role="group">';
+  PH.forEach(function(x,i){ h += '<button data-phase="'+i+'" data-pday="'+day+'" aria-pressed="'+(i===ph)+'">'+esc(phLabel(day,i))+'</button>'; });
+  h += '</div>';
+  var groups = {}, order=[];
+  DATA.days[day].rows.forEach(function(r){
+    var x = r.phases[ph]; if(!x.task) return;
+    var g = taskKey(x.task)+"|"+norm(x.place)+"|"+x.time;
+    if(!groups[g]){ groups[g]={task:x.task,place:x.place,time:x.time,keys:[]}; order.push(g); }
+    groups[g].keys.push(r.key);
+  });
+  order.sort(function(a,b){ var A=groups[a],B=groups[b]; return mins(A.time)-mins(B.time) || A.task.localeCompare(B.task,"de"); });
+  if(!order.length) h += '<div class="card empty-state">'+esc(t("nobody"))+'</div>';
+  order.forEach(function(g){
+    var G = groups[g], mine = G.keys.indexOf(state.me)>=0;
+    h += '<div class="card grp'+(mine?" mine":"")+'"><div class="gh">'+timeBadge(G.time)+'<div class="gt">'+esc(G.task)+'</div></div>'+
+      (G.place?'<div class="place">📍 '+placeHtml(G.place)+'</div>':'')+
+      '<div class="chips">'+G.keys.map(nameChip).join("")+'</div>'+
+      '<div class="count" style="margin-top:6px">'+G.keys.length+' '+esc(t(G.keys.length===1?"person":"persons"))+'</div></div>';
+  });
+  el.innerHTML = h;
+}
+
+function renderMap(){
+  var L = function(k){return esc(t(k));};
+  var h = '<h2>'+L("tabMap")+'</h2><div class="card"><h3 style="margin-top:0">'+L("officialMaps")+'</h3>'+
+   '<a class="btn" href="https://www.meiringen-hasliberg.ch" target="_blank" rel="noopener">🚡 '+L("siteMH")+'</a>'+
+   '<a class="btn" href="https://haslital.swiss/en/service/orientation/winter-maps.html" target="_blank" rel="noopener">🗺 '+L("siteWM")+'</a>'+
+   '<div class="disc">'+L("mapsHint")+'</div></div>';
+  h += '<div class="card"><h3 style="margin-top:0">'+L("sketch")+'</h3>'+sketch()+'<div class="disc">⚠️ '+L("sketchDisc")+'</div></div>';
+  h += '<div class="card maplinks"><h3 style="margin-top:0">'+L("gmaps")+'</h3>';
+  PLACES.forEach(function(p){ h += '<a href="'+mapsUrl(p.q)+'" target="_blank" rel="noopener">📍 '+esc(p.n)+'<span>'+L("open")+' ↗</span></a>'; });
+  h += '</div><div class="card"><h3 style="margin-top:0">'+L("fisLinks")+'</h3>'+
+   '<a class="btn sec" href="https://www.fis-ski.com/DB/general/event-details.html?sectorcode=AL&eventid=59057&seasoncode=2026&racecodex=6489" target="_blank" rel="noopener">🏁 '+L("fisEvent")+'</a>'+
+   '<a class="btn sec" href="https://medias1.fis-ski.com/pdf/2026/AL/1540/2026AL1540PROG.pdf" target="_blank" rel="noopener">📄 '+L("fisProg")+'</a></div>';
+  document.getElementById("tab-map").innerHTML = h;
+}
+
+function sketch(){
+  var L = function(k){return esc(t(k));};
+  return '<svg class="sketch" viewBox="0 0 360 300" role="img" aria-label="'+L("sketch")+'">'+
+  '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EEF4FB"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>'+
+  '<rect width="360" height="300" rx="12" fill="url(#sky)"/>'+
+  '<path d="M0 230 L70 170 L120 120 L170 90 L215 55 L250 30 L290 50 L330 40 L360 60 L360 300 L0 300Z" fill="#fff" stroke="#D9E3F0" stroke-width="2"/>'+
+  '<path d="M0 270 Q180 255 360 275 L360 300 L0 300Z" fill="#E3EDF9"/>'+
+  // Gondelbahn
+  '<g stroke="#002B5C" stroke-width="2.5" fill="none"><path d="M40 262 L120 178"/><path d="M120 178 L180 130"/><path d="M180 130 L240 85"/></g>'+
+  '<g fill="#002B5C"><circle cx="40" cy="262" r="6"/><circle cx="120" cy="178" r="7"/><circle cx="180" cy="130" r="6"/><circle cx="240" cy="85" r="7"/></g>'+
+  // Rennpiste
+  '<path d="M262 42 C250 75 300 95 280 125 C262 150 300 165 290 190" stroke="#1F5FAD" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="1 0" opacity=".85"/>'+
+  '<path d="M262 42 C250 75 300 95 280 125 C262 150 300 165 290 190" stroke="#fff" stroke-width="2" fill="none" stroke-dasharray="6 6"/>'+
+  '<g><rect x="244" y="22" width="40" height="16" rx="4" fill="#1F5FAD"/><text x="264" y="34" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">'+L("start")+'</text></g>'+
+  '<g><rect x="246" y="194" width="100" height="18" rx="4" fill="#1F5FAD"/><text x="296" y="207" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">🏁 '+L("finish")+'</text></g>'+
+  '<text x="300" y="120" font-size="10" fill="#1F5FAD" font-weight="700">'+L("piste")+'</text>'+
+  // Labels
+  '<g font-size="11" fill="#14213D"><text x="48" y="282" font-weight="700">Meiringen</text>'+
+  '<text x="128" y="196" font-weight="700">Reuti</text><text x="128" y="209" fill="#5B6B82" font-size="9.5">'+L("gondola")+'</text>'+
+  '<text x="188" y="148" font-weight="700">Bidmi</text>'+
+  '<text x="170" y="74" font-weight="700" text-anchor="end">Mägisalp</text><text x="170" y="87" fill="#5B6B82" font-size="9.5" text-anchor="end">'+L("restaurant")+'</text></g>'+
+  '<path d="M174 80 L232 85" stroke="#5B6B82" stroke-width="1" stroke-dasharray="2 2"/>'+
+  '<g><rect x="20" y="140" width="116" height="22" rx="11" fill="#002B5C"/><text x="78" y="155" font-size="10" fill="#fff" text-anchor="middle" font-weight="700">'+L("meet")+' 07:25</text></g>'+
+  '<path d="M104 162 L118 172" stroke="#002B5C" stroke-width="1.5"/>'+
+  '</svg>';
+}
+
+function renderContacts(){
+  var h="";
+  DATA.ok.forEach(function(g){
+    h += '<div class="role">'+esc(g.role)+'</div>';
+    g.members.forEach(function(m){
+      h += '<div class="row"><div class="rn"><b>'+esc(m.name)+'</b>'+(m.phone?'<span class="sub">'+esc(m.phone)+'</span>':'')+'</div>'+
+        (m.tel?'<a class="btn sm" href="tel:'+esc(m.tel)+'">'+esc(t("call"))+'</a>':'')+'</div>';
+    });
+  });
+  document.getElementById("okList").innerHTML = h;
+  renderHelpers();
+}
+
+function renderHelpers(){
+  var q = norm(document.getElementById("search").value).trim(), h="", n=0;
+  sortedPeople().forEach(function(k){
+    var p = DATA.people[k];
+    if(q && norm(p.name+" "+p.sektion).indexOf(q)<0) return;
+    n++;
+    h += '<div class="row"><div class="rn"><b>'+esc(p.name)+'</b><span class="sub">'+
+      (p.sa?'<span class="tag">'+esc(t("saturday").slice(0,2))+'</span>':'')+(p.so?'<span class="tag">'+esc(t("sunday").slice(0,2))+'</span>':'')+
+      esc(p.sektion)+'</span></div>'+(p.tel?'<a class="btn sm" href="tel:'+esc(p.tel)+'">'+esc(t("call"))+'</a>':'')+'</div>';
+  });
+  document.getElementById("helperList").innerHTML = n ? h : '<div class="empty-state">'+esc(t("noResults"))+'</div>';
+}
+
+function renderAll(){ applyStatic(); renderTabs(); renderMe(); renderDay("sa"); renderDay("so"); renderMap(); renderContacts(); }
+
+document.addEventListener("click", function(e){
+  var b = e.target.closest("button"); if(!b) return;
+  if(b.dataset.tab){ state.tab=b.dataset.tab; store("tab",state.tab); renderTabs(); window.scrollTo(0,0); return; }
+  if(b.dataset.lang){ lang=b.dataset.lang; store("lang",lang); renderAll(); return; }
+  if(b.dataset.day){ state.meDay=b.dataset.day; renderMe(); return; }
+  if(b.dataset.phase){ state.phase[b.dataset.pday]=+b.dataset.phase; renderDay(b.dataset.pday); return; }
+  if(b.dataset.person){
+    var k=b.dataset.person, d=state.tab; state.me=k; store("me",k);
+    if(d==="sa"||d==="so") state.meDay=d;
+    state.tab="me"; store("tab","me"); renderAll(); window.scrollTo(0,0);
+  }
+});
+document.getElementById("who").addEventListener("change", function(e){ state.me=e.target.value; store("me",state.me); renderMe(); renderDay("sa"); renderDay("so"); });
+document.getElementById("search").addEventListener("input", renderHelpers);
+renderAll();
+</script>
+</body>
+</html>
+"""
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--xlsx", type=Path, default=DEFAULT_XLSX, help="Pfad zur Excel-Datei")
+    ap.add_argument("--no-phones", action="store_true", help="Telefonnummern nicht veroeffentlichen")
+    a = ap.parse_args()
+    if not a.xlsx.exists():
+        sys.exit(f"Excel-Datei nicht gefunden: {a.xlsx}")
+    build(a.xlsx, a.no_phones)
