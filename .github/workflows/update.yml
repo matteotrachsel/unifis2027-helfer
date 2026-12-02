@@ -17,8 +17,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      BUILD_FLAGS: ${{ vars.NO_PHONES == 'true' && '--no-phones' || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main          # immer main bauen, egal welcher Branch gewaehlt wurde
 
       - uses: actions/setup-python@v5
         with:
@@ -35,11 +39,7 @@ jobs:
         run: echo "stand=$(python fetch_xlsx.py)" >> "$GITHUB_OUTPUT"
 
       - name: Seite bauen
-        run: |
-          FLAGS=""
-          if [ "${{ vars.NO_PHONES }}" = "true" ]; then FLAGS="--no-phones"; fi
-          python build.py --stand "${{ steps.fetch.outputs.stand }}" $FLAGS
-          rm -f "Organisation UNIFIS2027.xlsx"
+        run: python build.py --stand "${{ steps.fetch.outputs.stand }}" $BUILD_FLAGS
 
       - name: Aenderungen committen
         id: commit
@@ -52,18 +52,33 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add docs/index.html
             git commit -m "Helferplan aus Google Drive aktualisiert"
-            git push
+            # falls main inzwischen neuer ist: neu holen, Seite neu bauen, dann pushen
+            for i in 1 2 3; do
+              git push origin HEAD:main && break
+              git fetch origin main
+              git reset --hard origin/main
+              python build.py --stand "${{ steps.fetch.outputs.stand }}" $BUILD_FLAGS
+              git diff --quiet -- docs/index.html && break
+              git add docs/index.html
+              git commit -m "Helferplan aus Google Drive aktualisiert"
+            done
+            git fetch -q origin main
+            git diff --quiet origin/main -- docs/index.html || { echo "::error::Push auf main fehlgeschlagen"; exit 1; }
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Hinweis Branch
+        if: github.ref != 'refs/heads/main'
+        run: echo "::warning::Workflow wurde auf '${{ github.ref_name }}' gestartet. Die Seite wurde auf main aktualisiert, aber Pages kann nur von 'main' aus veroeffentlichen. Bitte bei «Run workflow» den Branch main waehlen."
+
       - name: Pages-Artefakt
-        if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        if: github.ref == 'refs/heads/main' && (steps.commit.outputs.changed == 'true' || github.event_name != 'schedule')
         uses: actions/upload-pages-artifact@v3
         with:
           path: docs
 
     outputs:
-      deploy: ${{ steps.commit.outputs.changed == 'true' || github.event_name != 'schedule' }}
+      deploy: ${{ github.ref == 'refs/heads/main' && (steps.commit.outputs.changed == 'true' || github.event_name != 'schedule') }}
 
   deploy:
     needs: build
