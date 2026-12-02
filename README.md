@@ -23,6 +23,33 @@ und über GitHub Pages (Branch `main`, Ordner `/docs`) veröffentlicht.
    ```
    GitHub Pages ist nach 1–2 Minuten aktuell.
 
+## Automatisch aus Google Drive aktualisieren
+
+Der Workflow `.github/workflows/update.yml` prüft alle 30 Minuten, ob sich die Excel-Datei auf
+Google Drive geändert hat. Falls ja: `build.py` ausführen → `docs/index.html` committen → GitHub Pages
+neu veröffentlichen. «Stand:» im Footer zeigt das Änderungsdatum der Excel-Datei.
+Manuell auslösen: GitHub → Actions → «Seite aus Google Drive aktualisieren» → «Run workflow».
+
+Einmalige Einrichtung (ca. 10 Minuten):
+
+1. **Google Cloud Service-Account** anlegen: https://console.cloud.google.com → neues Projekt
+   (z. B. «unifis-helfer») → «APIs & Dienste» → **Google Drive API** aktivieren →
+   «Anmeldedaten» → «Anmeldedaten erstellen» → **Dienstkonto** → anlegen (keine Rollen nötig) →
+   Dienstkonto öffnen → «Schlüssel» → «Schlüssel hinzufügen» → **JSON** → Datei wird heruntergeladen.
+2. **Excel mit dem Service-Account teilen**: In Google Drive die Datei «Organisation UNIFIS2027.xlsx»
+   → «Freigeben» → die E-Mail des Dienstkontos (`…@….iam.gserviceaccount.com`) als **Betrachter**
+   hinzufügen. Die Datei muss *nicht* öffentlich geteilt werden.
+3. **GitHub-Secrets** setzen: Repo → Settings → Secrets and variables → Actions → «New repository secret»
+   - `GDRIVE_FILE_ID` = ID aus dem Drive-Link (`https://drive.google.com/file/d/<ID>/view`)
+   - `GDRIVE_SA_KEY` = kompletter Inhalt der JSON-Schlüsseldatei
+   - optional unter «Variables»: `NO_PHONES` = `true` → Seite ohne Telefonnummern
+4. **Pages auf Actions umstellen**: Settings → Pages → Source: **GitHub Actions**.
+5. Einmal manuell «Run workflow» starten und prüfen, dass er grün durchläuft.
+
+Wichtig: Wird die Datei auf Drive gelöscht und neu hochgeladen, ändert sich die ID → Secret
+`GDRIVE_FILE_ID` anpassen. Beim Ersetzen über «Verwalten → Neue Version hochladen» oder beim
+direkten Bearbeiten bleibt die ID gleich.
+
 ## Hinweise
 - Unterschiedliche Schreibweisen eines Namens (z. B. «Nick/Nicola/Nicky Niemeyer») werden in `build.py`
   unter `ALIASES` zusammengeführt; Zusätze in Klammern und Akzente werden beim Abgleich ignoriert.

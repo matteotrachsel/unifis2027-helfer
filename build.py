@@ -144,7 +144,7 @@ def tel(phone):
     return p
 
 
-def build(xlsx, no_phones):
+def build(xlsx, no_phones, stand=None):
     wb = openpyxl.load_workbook(xlsx, data_only=True)
     helfer = read_helferliste(wb)
     days = {}
@@ -185,7 +185,7 @@ def build(xlsx, no_phones):
             r.pop("rawName", None)
 
     data = {"people": people, "days": days, "ok": ok,
-            "built": dt.date.today().strftime("%d.%m.%Y"), "phones": not no_phones}
+            "built": stand or dt.date.today().strftime("%d.%m.%Y"), "phones": not no_phones}
     js = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     js = js.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     html = TEMPLATE.replace("/*__DATA__*/null", js)
@@ -587,7 +587,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--xlsx", type=Path, default=DEFAULT_XLSX, help="Pfad zur Excel-Datei")
     ap.add_argument("--no-phones", action="store_true", help="Telefonnummern nicht veroeffentlichen")
+    ap.add_argument("--stand", help="Datum fuer «Stand:» im Footer (Standard: heute)")
     a = ap.parse_args()
     if not a.xlsx.exists():
         sys.exit(f"Excel-Datei nicht gefunden: {a.xlsx}")
-    build(a.xlsx, a.no_phones)
+    build(a.xlsx, a.no_phones, a.stand)

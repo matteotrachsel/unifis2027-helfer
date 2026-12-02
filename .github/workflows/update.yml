@@ -1,0 +1,77 @@
+name: Seite aus Google Drive aktualisieren
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # alle 30 Minuten (GitHub kann sich etwas verspaeten)
+  workflow_dispatch: {}       # manuell: Actions -> "Run workflow"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Abhaengigkeiten
+        run: pip install openpyxl google-auth requests
+
+      - name: Excel von Google Drive laden
+        id: fetch
+        env:
+          GDRIVE_FILE_ID: ${{ secrets.GDRIVE_FILE_ID }}
+          GDRIVE_SA_KEY: ${{ secrets.GDRIVE_SA_KEY }}
+        run: echo "stand=$(python fetch_xlsx.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Seite bauen
+        run: |
+          FLAGS=""
+          if [ "${{ vars.NO_PHONES }}" = "true" ]; then FLAGS="--no-phones"; fi
+          python build.py --stand "${{ steps.fetch.outputs.stand }}" $FLAGS
+          rm -f "Organisation UNIFIS2027.xlsx"
+
+      - name: Aenderungen committen
+        id: commit
+        run: |
+          if git diff --quiet -- docs/index.html; then
+            echo "Keine Aenderung."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/index.html
+            git commit -m "Helferplan aus Google Drive aktualisiert"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pages-Artefakt
+        if: steps.commit.outputs.changed == 'true' || github.event_name != 'schedule'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+    outputs:
+      deploy: ${{ steps.commit.outputs.changed == 'true' || github.event_name != 'schedule' }}
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
