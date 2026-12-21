@@ -333,8 +333,8 @@ var I18N = {
   team:"Mit dir im Team",alone:"Niemand sonst mit derselben Aufgabe.",notAssigned:"Du bist an diesem Tag nicht eingeteilt. Bitte beim OK melden (Helfer: Simone Grünig).",
   pickFirst:"Wähle oben deinen Namen, um deinen persönlichen Einsatzplan zu sehen.",overview:"Gesamtübersicht",persons:"Personen",person:"Person",nobody:"In dieser Phase sind keine Aufgaben eingetragen.",
   officialMaps:"Offizielle Pläne",mapsHint:"Der offizielle Pistenplan ist urheberrechtlich geschützt und deshalb nur verlinkt.",
-  siteMH:"Meiringen-Hasliberg (Bergbahnen)",siteWM:"Haslital Winterkarten / Pistenplan",sketch:"Schematische Skizze",
-  sketchDisc:"Nicht massstabsgetreu – genaue Lage siehe Helferbriefing.",gmaps:"In Google Maps öffnen",fisLinks:"FIS",fisEvent:"FIS Event-Details",fisProg:"FIS Programm (PDF)",
+  siteMH:"Meiringen-Hasliberg (Bergbahnen)",siteWM:"Pistenplan & heute offen",sketch:"Schematische Skizze",
+  sketchDisc:"Nicht massstabsgetreu – genaue Lage siehe Helferbriefing.",gmaps:"In Google Maps öffnen",fisLinks:"Rennen / FIS",fisEvent:"FIS Event-Details",fisProg:"Ausschreibung & Programm (PDF)",
   okTeam:"OK-Team",allHelpers:"Alle Helfer",search:"Suchen (Name, Sektion)…",call:"📞 Anrufen",noResults:"Keine Treffer.",
   footer:"Stand: {d} · Änderungen vorbehalten – massgebend ist das Briefing vor Ort.",open:"öffnen",
   gondola:"Gondelbahn",meet:"Treffpunkt",restaurant:"Bergrestaurant",piste:"Rennpiste",start:"Start",finish:"Zielgelände",Freitag:"Freitag",Samstag:"Samstag"},
@@ -344,8 +344,8 @@ var I18N = {
   team:"Your team",alone:"Nobody else has the same task.",notAssigned:"You are not scheduled on this day. Please contact the OC (volunteers: Simone Grünig).",
   pickFirst:"Select your name above to see your personal schedule.",overview:"Overview",persons:"people",person:"person",nobody:"No tasks in this phase.",
   officialMaps:"Official maps",mapsHint:"The official piste map is copyrighted and therefore only linked.",
-  siteMH:"Meiringen-Hasliberg (lifts)",siteWM:"Haslital winter maps / piste map",sketch:"Schematic sketch",
-  sketchDisc:"Not to scale – see the volunteer briefing for exact locations.",gmaps:"Open in Google Maps",fisLinks:"FIS",fisEvent:"FIS event details",fisProg:"FIS programme (PDF)",
+  siteMH:"Meiringen-Hasliberg (lifts)",siteWM:"Piste map & open today",sketch:"Schematic sketch",
+  sketchDisc:"Not to scale – see the volunteer briefing for exact locations.",gmaps:"Open in Google Maps",fisLinks:"Race / FIS",fisEvent:"FIS event details",fisProg:"Invitation & programme (PDF, German)",
   okTeam:"Organising committee",allHelpers:"All volunteers",search:"Search (name, section)…",call:"📞 Call",noResults:"No results.",
   footer:"Updated: {d} · Subject to change – the on-site briefing is authoritative.",open:"open",
   gondola:"Gondola",meet:"Meeting point",restaurant:"Mountain restaurant",piste:"Race piste",start:"Start",finish:"Finish area",Freitag:"Friday",Samstag:"Saturday"},
@@ -355,8 +355,8 @@ var I18N = {
   team:"Dans ton équipe",alone:"Personne d'autre n'a la même tâche.",notAssigned:"Tu n'es pas planifié·e ce jour-là. Merci de contacter le CO (bénévoles : Simone Grünig).",
   pickFirst:"Choisis ton nom ci-dessus pour voir ton planning personnel.",overview:"Vue d'ensemble",persons:"personnes",person:"personne",nobody:"Aucune tâche dans cette phase.",
   officialMaps:"Plans officiels",mapsHint:"Le plan officiel des pistes est protégé par le droit d'auteur, il est donc seulement lié.",
-  siteMH:"Meiringen-Hasliberg (remontées)",siteWM:"Haslital cartes d'hiver / plan des pistes",sketch:"Croquis schématique",
-  sketchDisc:"Pas à l'échelle – emplacement exact : voir le briefing des bénévoles.",gmaps:"Ouvrir dans Google Maps",fisLinks:"FIS",fisEvent:"Détails de l'événement FIS",fisProg:"Programme FIS (PDF)",
+  siteMH:"Meiringen-Hasliberg (remontées)",siteWM:"Plan des pistes & ouvert aujourd'hui",sketch:"Croquis schématique",
+  sketchDisc:"Pas à l'échelle – emplacement exact : voir le briefing des bénévoles.",gmaps:"Ouvrir dans Google Maps",fisLinks:"Course / FIS",fisEvent:"Détails de l'événement FIS",fisProg:"Invitation & programme (PDF, allemand)",
   okTeam:"Comité d'organisation",allHelpers:"Tous les bénévoles",search:"Rechercher (nom, section)…",call:"📞 Appeler",noResults:"Aucun résultat.",
   footer:"État : {d} · Sous réserve de modifications – le briefing sur place fait foi.",open:"ouvrir",
   gondola:"Télécabine",meet:"Point de rencontre",restaurant:"Restaurant d'altitude",piste:"Piste de course",start:"Départ",finish:"Aire d'arrivée",Freitag:"Vendredi",Samstag:"Samedi"}
@@ -479,14 +479,14 @@ function renderMap(){
   var L = function(k){return esc(t(k));};
   var h = '<h2>'+L("tabMap")+'</h2><div class="card"><h3 style="margin-top:0">'+L("officialMaps")+'</h3>'+
    '<a class="btn" href="https://www.meiringen-hasliberg.ch" target="_blank" rel="noopener">🚡 '+L("siteMH")+'</a>'+
-   '<a class="btn" href="https://haslital.swiss/en/service/orientation/winter-maps.html" target="_blank" rel="noopener">🗺 '+L("siteWM")+'</a>'+
+   '<a class="btn" href="https://en.meiringen-hasliberg.ch/Infos/heute-offen" target="_blank" rel="noopener">🗺 '+L("siteWM")+'</a>'+
    '<div class="disc">'+L("mapsHint")+'</div></div>';
   h += '<div class="card"><h3 style="margin-top:0">'+L("sketch")+'</h3>'+sketch()+'<div class="disc">⚠️ '+L("sketchDisc")+'</div></div>';
   h += '<div class="card maplinks"><h3 style="margin-top:0">'+L("gmaps")+'</h3>';
   PLACES.forEach(function(p){ h += '<a href="'+mapsUrl(p.q)+'" target="_blank" rel="noopener">📍 '+esc(p.n)+'<span>'+L("open")+' ↗</span></a>'; });
   h += '</div><div class="card"><h3 style="margin-top:0">'+L("fisLinks")+'</h3>'+
-   '<a class="btn sec" href="https://www.fis-ski.com/DB/general/event-details.html?sectorcode=AL&eventid=59057&seasoncode=2026&racecodex=6489" target="_blank" rel="noopener">🏁 '+L("fisEvent")+'</a>'+
-   '<a class="btn sec" href="https://medias1.fis-ski.com/pdf/2026/AL/1540/2026AL1540PROG.pdf" target="_blank" rel="noopener">📄 '+L("fisProg")+'</a></div>';
+   '<a class="btn sec" href="https://www.fis-ski.com/DB/general/event-details.html?sectorcode=AL&eventid=63524&seasoncode=2027" target="_blank" rel="noopener">🏁 '+L("fisEvent")+'</a>'+
+   '<a class="btn sec" href="ausschreibung-2027.pdf" target="_blank" rel="noopener">📄 '+L("fisProg")+'</a></div>';
   document.getElementById("tab-map").innerHTML = h;
 }
 
