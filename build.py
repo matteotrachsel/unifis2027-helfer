@@ -89,11 +89,44 @@ def is_x(v):
     return isinstance(v, str) and clean(v).lower().startswith("x")
 
 
-def read_helferliste(wb):
+# Spalten der Helferliste werden ueber die Ueberschrift (Zeile 1) gefunden, nicht ueber die Position.
+# So bleibt der Build korrekt, wenn im Excel Spalten eingefuegt oder verschoben werden.
+HL_COLUMNS = {
+    "name": ["name"],
+    "sektion": ["sas sektion", "sektion"],
+    "sa": ["helfer samstag", "helfer sa"],
+    "so": ["helfer sonntag", "helfer so"],
+    "accFr": ["unterkunft freitag", "unterkunft fr"],
+    "accSa": ["unterkunft samstag", "unterkunft sa"],
+    "phone": ["natel", "telefon", "handy", "mobile"],
+}
+
+
+def find_columns(header, spec, sheet):
+    heads = [re.sub(r"\s+", " ", str(clean(h) or "")).lower() for h in header]
+    cols = {}
+    for field, names in spec.items():
+        idx = next((i for n in names for i, h in enumerate(heads) if h == n), None)          # exakt
+        if idx is None:
+            idx = next((i for n in names for i, h in enumerate(heads) if h.startswith(n)), None)  # Anfang
+        if idx is None:
+            sys.exit(f"FEHLER [{sheet}]: Spalte «{names[0]}» nicht gefunden. Ueberschriften: {[h for h in heads if h]}")
+        cols[field] = idx
+    return cols
+
+
+def plausible_phone(phone):
+    return len(re.sub(r"\D", "", phone or "")) >= 9
+
+
+def read_helferliste(wb, warnings):
     ws = wb["Helferliste"]
+    rows = ws.iter_rows(values_only=True)
+    c = find_columns(next(rows), HL_COLUMNS, "Helferliste")
     people = {}
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        name = clean(row[0])
+    for row in rows:
+        row = list(row) + [None] * 30
+        name = clean(row[c["name"]])
         if not name:
             continue
         if name.lower() == "total":
@@ -101,20 +134,40 @@ def read_helferliste(wb):
         k = key(name)
         if k in EXCLUDE:
             continue
+        phone = sclean(row[c["phone"]])
+        if phone and not plausible_phone(phone):
+            warnings.append(f"WARNUNG [Helferliste]: «{name}»: Natel «{phone}» sieht nicht wie eine Nummer aus – weggelassen")
+            phone = ""
+        acc = {}
+        for f in ("accFr", "accSa"):
+            v = sclean(row[c[f]])
+            if v and not re.search(r"zimmer\s*\d+", v, re.I) and v.lower() != "kein zimmer":
+                warnings.append(f"WARNUNG [Helferliste]: «{name}»: Unterkunft «{v}» ist keine Zimmerangabe – nicht angezeigt")
+                v = ""
+            acc[f] = v
         people[k] = {
             "name": display_name(name),
-            "sektion": clean(row[1]),
-            "sa": is_x(row[3]),
-            "so": is_x(row[4]),
-            "accFr": clean(row[6]),
-            "accSa": clean(row[8]),
-            "phone": clean(row[9]) if len(row) > 9 else "",
+            "sektion": sclean(row[c["sektion"]]),
+            "sa": is_x(row[c["sa"]]),
+            "so": is_x(row[c["so"]]),
+            "accFr": acc["accFr"],
+            "accSa": acc["accSa"],
+            "phone": phone,
         }
     return people
 
 
+# Erwartete Ueberschriften der Helferplaene (Spaltenindex -> Anfang der Ueberschrift)
+PLAN_HEADERS = {1: "name", 2: "funk", 3: "sektion", 8: "aufgabe 1", 12: "aufgabe 2", 16: "aufgabe 3", 20: "aufgabe 4"}
+
+
 def read_plan(wb, sheet):
     ws = wb[sheet]
+    head = [str(clean(c.value) or "").lower() for c in ws[1]] + [""] * 30
+    for i, want in PLAN_HEADERS.items():
+        if not head[i].startswith(want):
+            sys.exit(f"FEHLER [{sheet}]: Spalte {openpyxl.utils.get_column_letter(i + 1)} sollte «{want}…» sein, "
+                     f"ist aber «{head[i]}». Wurde eine Spalte eingefuegt/verschoben?")
     eve = clean(ws["E1"].value) or "Vorabend"
     rows = []
     for row in ws.iter_rows(min_row=2, max_col=24, values_only=True):
@@ -146,9 +199,9 @@ def tel(phone):
 
 def build(xlsx, no_phones, stand=None):
     wb = openpyxl.load_workbook(xlsx, data_only=True)
-    helfer = read_helferliste(wb)
-    days = {}
     warnings = []
+    helfer = read_helferliste(wb, warnings)
+    days = {}
     for d, sheet in (("sa", "Helferplan Samstag"), ("so", "Helferplan Sonntag")):
         eve, rows = read_plan(wb, sheet)
         for r in rows:
