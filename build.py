@@ -157,37 +157,53 @@ def read_helferliste(wb, warnings):
     return people
 
 
-# Erwartete Ueberschriften der Helferplaene (Spaltenindex -> Anfang der Ueberschrift)
-PLAN_HEADERS = {1: "name", 2: "funk", 3: "sektion", 8: "aufgabe 1", 12: "aufgabe 2", 16: "aufgabe 3", 20: "aufgabe 4"}
+def plan_columns(header, sheet):
+    """Findet die Spalten eines Helferplans ueber die Ueberschriften. Treffpunkt und Zeit folgen je direkt
+    auf die Aufgabe. Fehlt eine Pflichtspalte, bricht der Build ab, statt falsche Daten zu publizieren."""
+    heads = [str(clean(h) or "").lower() for h in header] + [""] * 3
+
+    def find(label, test, required=True):
+        i = next((i for i, h in enumerate(heads) if test(h)), None)
+        if i is None and required:
+            sys.exit(f"FEHLER [{sheet}]: Spalte «{label}» nicht gefunden. Ueberschriften: {[h for h in heads if h]}")
+        return i
+
+    c = {
+        "name": find("Name", lambda h: h == "name"),
+        "funk": find("Funkgeräte", lambda h: h.startswith("funk") and "jury" not in h),
+        "jury": find("Funkgeräte Jury", lambda h: h.startswith("funk") and "jury" in h, required=False),
+        "sektion": find("Sektion", lambda h: h.startswith("sektion"), required=False),
+    }
+    c["phases"] = [find("Freitag/Samstag (Vorabend)", lambda h: h in ("freitag", "samstag", "vorabend"))]
+    c["phases"] += [find(f"Aufgabe {n}", lambda h, n=n: h.startswith(f"aufgabe {n}")) for n in range(1, 5)]
+    for i in c["phases"]:
+        if heads[i + 1] != "treffpunkt" or heads[i + 2] != "zeit":
+            sys.exit(f"FEHLER [{sheet}]: Nach «{heads[i]}» muessen «Treffpunkt» und «Zeit» folgen, "
+                     f"gefunden: «{heads[i + 1]}», «{heads[i + 2]}».")
+    return c
 
 
 def read_plan(wb, sheet):
     ws = wb[sheet]
-    head = [str(clean(c.value) or "").lower() for c in ws[1]] + [""] * 30
-    for i, want in PLAN_HEADERS.items():
-        if not head[i].startswith(want):
-            sys.exit(f"FEHLER [{sheet}]: Spalte {openpyxl.utils.get_column_letter(i + 1)} sollte «{want}…» sein, "
-                     f"ist aber «{head[i]}». Wurde eine Spalte eingefuegt/verschoben?")
-    eve = clean(ws["E1"].value) or "Vorabend"
+    rows_iter = ws.iter_rows(values_only=True)
+    header = next(rows_iter)
+    c = plan_columns(header, sheet)
+    eve = clean(header[c["phases"][0]])
     rows = []
-    for row in ws.iter_rows(min_row=2, max_col=24, values_only=True):
-        row = list(row) + [None] * (24 - len(row))
-        name = clean(row[1])
+    for row in rows_iter:
+        name = clean(row[c["name"]])
         if not name:
             continue
         if name.lower() == "legende":
             break
-        phases = []
-        for t, p, z in ((4, 5, 6), (8, 9, 10), (12, 13, 14), (16, 17, 18), (20, 21, 22)):
-            phases.append({"task": sclean(row[t]),
-                           "place": sclean(row[p]),
-                           "time": fmt_time(row[z])})
         rows.append({
             "key": key(name),
             "rawName": name,
-            "funk": is_x(row[2]),
-            "sektion": clean(row[3]) if isinstance(row[3], str) else "",
-            "phases": phases,
+            "funk": is_x(row[c["funk"]]),
+            "jury": c["jury"] is not None and is_x(row[c["jury"]]),
+            "sektion": sclean(row[c["sektion"]]) if c["sektion"] is not None else "",
+            "phases": [{"task": sclean(row[i]), "place": sclean(row[i + 1]), "time": fmt_time(row[i + 2])}
+                       for i in c["phases"]],
         })
     return eve, rows
 
@@ -205,7 +221,7 @@ def build(xlsx, no_phones, stand=None):
     for d, sheet in (("sa", "Helferplan Samstag"), ("so", "Helferplan Sonntag")):
         eve, rows = read_plan(wb, sheet)
         for r in rows:
-            if r["key"] not in helfer:
+            if r["key"] not in helfer and r["key"] not in EXCLUDE:
                 warnings.append(f"WARNUNG [{sheet}]: «{r['rawName']}» nicht in der Helferliste gefunden")
         days[d] = {"eve": eve, "rows": rows}
 
@@ -385,7 +401,7 @@ footer{max-width:760px;margin:8px auto 24px;padding:0 16px;color:var(--muted);fo
 var DATA = /*__DATA__*/null;
 var I18N = {
  de:{subtitle:"Helferinfo – Schweizerischer Akademischer Skiclub",tabMe:"Mein Einsatz",tabSa:"Samstag",tabSo:"Sonntag",tabMap:"Pistenplan",tabContacts:"Kontakte",
-  whoAreYou:"Wer bist du?",choose:"– Name auswählen –",saturday:"Samstag",sunday:"Sonntag",radio:"📻 Funkgerät",bed:"🛏 Unterkunft",rooms:"🛏 Zimmereinteilung",nightFr:"Nacht Fr → Sa",nightSa:"Nacht Sa → So",roomWith:"mit",roomAlone:"allein im Zimmer",noRoom:"kein Zimmer",
+  whoAreYou:"Wer bist du?",choose:"– Name auswählen –",saturday:"Samstag",sunday:"Sonntag",radio:"📻 Funkgerät SAS (Kanal 1)",radioJury:"📻 Funkgerät Jury",bed:"🛏 Unterkunft",rooms:"🛏 Zimmereinteilung",nightFr:"Nacht Fr → Sa",nightSa:"Nacht Sa → So",roomWith:"mit",roomAlone:"allein im Zimmer",noRoom:"kein Zimmer",
   eve:"Vorabend",p1:"Vor dem Rennen",p2:"1. Lauf",p3:"2. Lauf",p4:"Nach dem Rennen",noTask:"keine Aufgabe",
   team:"Mit dir im Team",alone:"Niemand sonst mit derselben Aufgabe.",notAssigned:"Du bist an diesem Tag nicht eingeteilt. Bitte beim OK melden (Helfer: Simone Grünig).",
   pickFirst:"Wähle oben deinen Namen, um deinen persönlichen Einsatzplan zu sehen.",overview:"Gesamtübersicht",persons:"Personen",person:"Person",nobody:"In dieser Phase sind keine Aufgaben eingetragen.",
@@ -396,7 +412,7 @@ var I18N = {
   footer:"Stand: {d} · Änderungen vorbehalten – massgebend ist das Briefing vor Ort.",open:"öffnen",
   gondola:"Gondelbahn",meet:"Treffpunkt",restaurant:"Bergrestaurant",piste:"Rennpiste",start:"Start",finish:"Zielgelände",Freitag:"Freitag",Samstag:"Samstag"},
  en:{subtitle:"Volunteer info – Swiss Academic Ski Club",tabMe:"My shifts",tabSa:"Saturday",tabSo:"Sunday",tabMap:"Piste map",tabContacts:"Contacts",
-  whoAreYou:"Who are you?",choose:"– Select your name –",saturday:"Saturday",sunday:"Sunday",radio:"📻 Radio",bed:"🛏 Accommodation",rooms:"🛏 Room allocation",nightFr:"Night Fri → Sat",nightSa:"Night Sat → Sun",roomWith:"with",roomAlone:"alone in the room",noRoom:"no room",
+  whoAreYou:"Who are you?",choose:"– Select your name –",saturday:"Saturday",sunday:"Sunday",radio:"📻 SAS radio (channel 1)",radioJury:"📻 Jury radio",bed:"🛏 Accommodation",rooms:"🛏 Room allocation",nightFr:"Night Fri → Sat",nightSa:"Night Sat → Sun",roomWith:"with",roomAlone:"alone in the room",noRoom:"no room",
   eve:"Evening before",p1:"Before the race",p2:"1st run",p3:"2nd run",p4:"After the race",noTask:"no task",
   team:"Your team",alone:"Nobody else has the same task.",notAssigned:"You are not scheduled on this day. Please contact the OC (volunteers: Simone Grünig).",
   pickFirst:"Select your name above to see your personal schedule.",overview:"Overview",persons:"people",person:"person",nobody:"No tasks in this phase.",
@@ -407,7 +423,7 @@ var I18N = {
   footer:"Updated: {d} · Subject to change – the on-site briefing is authoritative.",open:"open",
   gondola:"Gondola",meet:"Meeting point",restaurant:"Mountain restaurant",piste:"Race piste",start:"Start",finish:"Finish area",Freitag:"Friday",Samstag:"Saturday"},
  fr:{subtitle:"Infos bénévoles – Ski-Club Académique Suisse",tabMe:"Mon engagement",tabSa:"Samedi",tabSo:"Dimanche",tabMap:"Plan des pistes",tabContacts:"Contacts",
-  whoAreYou:"Qui es-tu ?",choose:"– Choisir ton nom –",saturday:"Samedi",sunday:"Dimanche",radio:"📻 Radio",bed:"🛏 Logement",rooms:"🛏 Répartition des chambres",nightFr:"Nuit ven → sam",nightSa:"Nuit sam → dim",roomWith:"avec",roomAlone:"seul·e dans la chambre",noRoom:"pas de chambre",
+  whoAreYou:"Qui es-tu ?",choose:"– Choisir ton nom –",saturday:"Samedi",sunday:"Dimanche",radio:"📻 Radio SAS (canal 1)",radioJury:"📻 Radio jury",bed:"🛏 Logement",rooms:"🛏 Répartition des chambres",nightFr:"Nuit ven → sam",nightSa:"Nuit sam → dim",roomWith:"avec",roomAlone:"seul·e dans la chambre",noRoom:"pas de chambre",
   eve:"Veille",p1:"Avant la course",p2:"1re manche",p3:"2e manche",p4:"Après la course",noTask:"aucune tâche",
   team:"Dans ton équipe",alone:"Personne d'autre n'a la même tâche.",notAssigned:"Tu n'es pas planifié·e ce jour-là. Merci de contacter le CO (bénévoles : Simone Grünig).",
   pickFirst:"Choisis ton nom ci-dessus pour voir ton planning personnel.",overview:"Vue d'ensemble",persons:"personnes",person:"personne",nobody:"Aucune tâche dans cette phase.",
@@ -497,6 +513,7 @@ function renderMe(){
   if(sek) h += '<div class="sub">'+esc(sek)+'</div>';
   var chips = "";
   if(r && r.funk) chips += '<span class="chip info">'+esc(t("radio"))+'</span>';
+  if(r && r.jury) chips += '<span class="chip info">'+esc(t("radioJury"))+'</span>';
   if(chips) h += '<div class="chips">'+chips+'</div>';
   h += roomsHtml(state.me) + '</div>';
   if(!r){ out.innerHTML = h + '<div class="note">'+esc(t("notAssigned"))+'</div>'; return; }
