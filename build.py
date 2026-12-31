@@ -31,6 +31,9 @@ ALIASES = {
 # Eintraege der Helferliste, die keine Personen sind
 EXCLUDE = {"start zeitmessung hasliberg", "ziel zeitmessung hasliberg", "fotograph"}
 
+# Abendessen (Angaben stehen nicht im Excel): Zeiten und Ort hier anpassen
+DINNER = {"place": "Hotel Panorama", "dinFr": "20:30", "dinSa": "19:00"}
+
 OK_TEAM = [
     ("Alpin / Gesamtleitung", ["Michael Toneatti", "Matteo Trachsel"]),
     ("Helfer", ["Simone Grünig"]),
@@ -98,6 +101,8 @@ HL_COLUMNS = {
     "so": ["helfer sonntag", "helfer so"],
     "accFr": ["unterkunft freitag", "unterkunft fr"],
     "accSa": ["unterkunft samstag", "unterkunft sa"],
+    "dinFr": ["abendessen freitag", "abendessen fr"],
+    "dinSa": ["abendessen samstag", "abendessen sa"],
     "phone": ["natel", "telefon", "handy", "mobile"],
 }
 
@@ -113,6 +118,12 @@ def find_columns(header, spec, sheet):
             sys.exit(f"FEHLER [{sheet}]: Spalte «{names[0]}» nicht gefunden. Ueberschriften: {[h for h in heads if h]}")
         cols[field] = idx
     return cols
+
+
+def has_dinner(v):
+    """Angemeldet = «x» oder anderer Eintrag (z. B. «bezahlt selbst»); leer, «nein», «-» = nicht angemeldet."""
+    v = sclean(v).lower()
+    return bool(v) and v not in ("-", "–", "0") and not v.startswith(("nein", "kein"))
 
 
 def plausible_phone(phone):
@@ -152,6 +163,8 @@ def read_helferliste(wb, warnings):
             "so": is_x(row[c["so"]]),
             "accFr": acc["accFr"],
             "accSa": acc["accSa"],
+            "dinFr": has_dinner(row[c["dinFr"]]),
+            "dinSa": has_dinner(row[c["dinSa"]]),
             "phone": phone,
         }
     return people
@@ -254,7 +267,7 @@ def build(xlsx, no_phones, stand=None):
             r.pop("rawName", None)
 
     data = {"people": people, "days": days, "ok": ok,
-            "built": stand or dt.date.today().strftime("%d.%m.%Y"), "phones": not no_phones}
+            "dinner": DINNER, "built": stand or dt.date.today().strftime("%d.%m.%Y"), "phones": not no_phones}
     js = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     js = js.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     html = TEMPLATE.replace("/*__DATA__*/null", js)
@@ -354,6 +367,9 @@ svg.sketch{width:100%;height:auto;display:block}
 .rooms{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 .rtitle{font-weight:700;color:var(--navy);font-size:15px}
 .room{margin-top:6px}
+.din{display:flex;align-items:center;gap:8px;margin-top:8px}
+.din b{flex:1;font-weight:600}
+.din .no{color:var(--muted);font-size:14px}
 .rname{font-weight:600}
 footer{max-width:760px;margin:8px auto 24px;padding:0 16px;color:var(--muted);font-size:13px;text-align:center}
 </style>
@@ -401,7 +417,7 @@ footer{max-width:760px;margin:8px auto 24px;padding:0 16px;color:var(--muted);fo
 var DATA = /*__DATA__*/null;
 var I18N = {
  de:{subtitle:"Helferinfo – Schweizerischer Akademischer Skiclub",tabMe:"Mein Einsatz",tabSa:"Samstag",tabSo:"Sonntag",tabMap:"Pistenplan",tabContacts:"Kontakte",
-  whoAreYou:"Wer bist du?",choose:"– Name auswählen –",saturday:"Samstag",sunday:"Sonntag",radio:"📻 Funkgerät SAS (Kanal 1)",radioJury:"📻 Funkgerät Jury",bed:"🛏 Unterkunft",rooms:"🛏 Zimmereinteilung",nightFr:"Nacht Fr → Sa",nightSa:"Nacht Sa → So",roomWith:"mit",roomAlone:"allein im Zimmer",noRoom:"kein Zimmer",
+  whoAreYou:"Wer bist du?",choose:"– Name auswählen –",saturday:"Samstag",sunday:"Sonntag",radio:"📻 Funkgerät SAS (Kanal 1)",radioJury:"📻 Funkgerät Jury",bed:"🛏 Unterkunft",rooms:"🛏 Zimmereinteilung",nightFr:"Nacht Fr → Sa",nightSa:"Nacht Sa → So",roomWith:"mit",roomAlone:"allein im Zimmer",noRoom:"kein Zimmer",dinner:"🍽 Abendessen",dinYes:"✓ angemeldet",dinNo:"nicht angemeldet",
   eve:"Vorabend",p1:"Vor dem Rennen",p2:"1. Lauf",p3:"2. Lauf",p4:"Nach dem Rennen",noTask:"keine Aufgabe",
   team:"Mit dir im Team",alone:"Niemand sonst mit derselben Aufgabe.",notAssigned:"Du bist an diesem Tag nicht eingeteilt. Bitte beim OK melden (Helfer: Simone Grünig).",
   pickFirst:"Wähle oben deinen Namen, um deinen persönlichen Einsatzplan zu sehen.",overview:"Gesamtübersicht",persons:"Personen",person:"Person",nobody:"In dieser Phase sind keine Aufgaben eingetragen.",
@@ -412,7 +428,7 @@ var I18N = {
   footer:"Stand: {d} · Änderungen vorbehalten – massgebend ist das Briefing vor Ort.",open:"öffnen",
   gondola:"Gondelbahn",meet:"Treffpunkt",restaurant:"Bergrestaurant",piste:"Rennpiste",start:"Start",finish:"Zielgelände",Freitag:"Freitag",Samstag:"Samstag"},
  en:{subtitle:"Volunteer info – Swiss Academic Ski Club",tabMe:"My shifts",tabSa:"Saturday",tabSo:"Sunday",tabMap:"Piste map",tabContacts:"Contacts",
-  whoAreYou:"Who are you?",choose:"– Select your name –",saturday:"Saturday",sunday:"Sunday",radio:"📻 SAS radio (channel 1)",radioJury:"📻 Jury radio",bed:"🛏 Accommodation",rooms:"🛏 Room allocation",nightFr:"Night Fri → Sat",nightSa:"Night Sat → Sun",roomWith:"with",roomAlone:"alone in the room",noRoom:"no room",
+  whoAreYou:"Who are you?",choose:"– Select your name –",saturday:"Saturday",sunday:"Sunday",radio:"📻 SAS radio (channel 1)",radioJury:"📻 Jury radio",bed:"🛏 Accommodation",rooms:"🛏 Room allocation",nightFr:"Night Fri → Sat",nightSa:"Night Sat → Sun",roomWith:"with",roomAlone:"alone in the room",noRoom:"no room",dinner:"🍽 Dinner",dinYes:"✓ registered",dinNo:"not registered",
   eve:"Evening before",p1:"Before the race",p2:"1st run",p3:"2nd run",p4:"After the race",noTask:"no task",
   team:"Your team",alone:"Nobody else has the same task.",notAssigned:"You are not scheduled on this day. Please contact the OC (volunteers: Simone Grünig).",
   pickFirst:"Select your name above to see your personal schedule.",overview:"Overview",persons:"people",person:"person",nobody:"No tasks in this phase.",
@@ -423,7 +439,7 @@ var I18N = {
   footer:"Updated: {d} · Subject to change – the on-site briefing is authoritative.",open:"open",
   gondola:"Gondola",meet:"Meeting point",restaurant:"Mountain restaurant",piste:"Race piste",start:"Start",finish:"Finish area",Freitag:"Friday",Samstag:"Saturday"},
  fr:{subtitle:"Infos bénévoles – Ski-Club Académique Suisse",tabMe:"Mon engagement",tabSa:"Samedi",tabSo:"Dimanche",tabMap:"Plan des pistes",tabContacts:"Contacts",
-  whoAreYou:"Qui es-tu ?",choose:"– Choisir ton nom –",saturday:"Samedi",sunday:"Dimanche",radio:"📻 Radio SAS (canal 1)",radioJury:"📻 Radio jury",bed:"🛏 Logement",rooms:"🛏 Répartition des chambres",nightFr:"Nuit ven → sam",nightSa:"Nuit sam → dim",roomWith:"avec",roomAlone:"seul·e dans la chambre",noRoom:"pas de chambre",
+  whoAreYou:"Qui es-tu ?",choose:"– Choisir ton nom –",saturday:"Samedi",sunday:"Dimanche",radio:"📻 Radio SAS (canal 1)",radioJury:"📻 Radio jury",bed:"🛏 Logement",rooms:"🛏 Répartition des chambres",nightFr:"Nuit ven → sam",nightSa:"Nuit sam → dim",roomWith:"avec",roomAlone:"seul·e dans la chambre",noRoom:"pas de chambre",dinner:"🍽 Souper",dinYes:"✓ inscrit·e",dinNo:"pas inscrit·e",
   eve:"Veille",p1:"Avant la course",p2:"1re manche",p3:"2e manche",p4:"Après la course",noTask:"aucune tâche",
   team:"Dans ton équipe",alone:"Personne d'autre n'a la même tâche.",notAssigned:"Tu n'es pas planifié·e ce jour-là. Merci de contacter le CO (bénévoles : Simone Grünig).",
   pickFirst:"Choisis ton nom ci-dessus pour voir ton planning personnel.",overview:"Vue d'ensemble",persons:"personnes",person:"personne",nobody:"Aucune tâche dans cette phase.",
@@ -503,6 +519,18 @@ function roomsHtml(k){
   return any ? '<div class="rooms"><div class="rtitle">'+esc(t("rooms"))+'</div>'+h+'</div>' : "";
 }
 
+/* Abendessen: nur fuer Personen aus der Helferliste (sonst ist die Anmeldung unbekannt) */
+function dinnerHtml(k){
+  var p = DATA.people[k], D = DATA.dinner;
+  if(p.dinFr===undefined) return "";
+  return '<div class="rooms"><div class="rtitle">'+esc(t("dinner"))+'</div>'+
+    [["dinFr","Freitag"],["dinSa","Samstag"]].map(function(n){
+      return '<div class="din"><b>'+esc(t(n[1]))+'</b>'+timeBadge(D[n[0]])+
+        (p[n[0]]?'<span class="chip info">'+esc(t("dinYes"))+'</span>':'<span class="no">'+esc(t("dinNo"))+'</span>')+'</div>';
+    }).join("")+
+    (p.dinFr||p.dinSa?'<div class="place" style="margin-top:8px">📍 '+placeHtml(D.place)+'</div>':'')+'</div>';
+}
+
 function renderMe(){
   document.querySelectorAll("#meDay button").forEach(function(b){ b.setAttribute("aria-pressed", b.dataset.day===state.meDay); });
   var out = document.getElementById("meOut");
@@ -515,7 +543,7 @@ function renderMe(){
   if(r && r.funk) chips += '<span class="chip info">'+esc(t("radio"))+'</span>';
   if(r && r.jury) chips += '<span class="chip info">'+esc(t("radioJury"))+'</span>';
   if(chips) h += '<div class="chips">'+chips+'</div>';
-  h += roomsHtml(state.me) + '</div>';
+  h += roomsHtml(state.me) + dinnerHtml(state.me) + '</div>';
   if(!r){ out.innerHTML = h + '<div class="note">'+esc(t("notAssigned"))+'</div>'; return; }
   h += '<div class="card"><ol class="tl">';
   r.phases.forEach(function(ph,i){
